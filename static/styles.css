@@ -1574,6 +1574,34 @@ select:focus-visible {
   background: #000;
 }
 
+.player-dialog.window-fill {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  overflow: hidden;
+}
+
+.player-dialog.window-fill header,
+.player-dialog.window-fill .player-error,
+.player-dialog.window-fill .up-next-banner {
+  display: none;
+}
+
+.player-dialog.window-fill .player-stage,
+.player-dialog.window-fill video {
+  height: 100%;
+  max-height: none;
+}
+
+.player-dialog.window-fill.cursor-idle {
+  cursor: none;
+}
+
 .skip-intro-button {
   position: absolute;
   right: 22px;

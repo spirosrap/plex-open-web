@@ -4627,6 +4627,8 @@ el.playerDialog.addEventListener("close", async () => {
   const hadPlayer = Boolean(state.playerItem);
   const reloadFilteredView = state.stack.length === 0 && ["continue", "unwatched"].includes(state.selectedView);
   const progressReport = reportPlaybackProgress("stopped", { force: true, keepalive: true });
+  playerFullscreenLostAt = 0;
+  setPlayerWindowFill(false);
   cancelAutoplayCountdown();
   stopIntroMarkerPolling();
   state.introSkippedRatingKey = null;
@@ -4771,6 +4773,63 @@ el.player.addEventListener("ended", () => {
   reportPlaybackProgress("ended", { force: true }).catch(() => {});
   scheduleAutoplayNext();
 });
+// Dragging the fullscreen player to another monitor makes some window managers
+// (Hyprland) drop fullscreen during the drag and restore only the window's
+// fullscreen state afterwards. The browser cannot re-enter element fullscreen
+// without a user gesture, so fill the fullscreen window with the player instead.
+const PLAYER_FILL_REENTRY_WINDOW_MS = 60 * 1000;
+const PLAYER_FILL_CURSOR_IDLE_MS = 3000;
+const windowFullscreenQuery = window.matchMedia("(display-mode: fullscreen)");
+let playerFullscreenLostAt = 0;
+let playerFillCursorTimer = null;
+
+function playerWindowFillActive() {
+  return el.playerDialog.classList.contains("window-fill");
+}
+
+function wakePlayerFillCursor() {
+  clearTimeout(playerFillCursorTimer);
+  el.playerDialog.classList.remove("cursor-idle");
+  if (!playerWindowFillActive()) return;
+  playerFillCursorTimer = setTimeout(() => {
+    el.playerDialog.classList.add("cursor-idle");
+  }, PLAYER_FILL_CURSOR_IDLE_MS);
+}
+
+function setPlayerWindowFill(active) {
+  el.playerDialog.classList.toggle("window-fill", active);
+  wakePlayerFillCursor();
+}
+
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement) {
+    playerFullscreenLostAt = 0;
+    setPlayerWindowFill(false);
+  } else if (el.playerDialog.open) {
+    playerFullscreenLostAt = Date.now();
+  }
+});
+windowFullscreenQuery.addEventListener("change", () => {
+  if (!windowFullscreenQuery.matches) {
+    // Leaving a filled window (e.g. a second drag) counts like losing
+    // fullscreen, so the player fills the window again when it comes back.
+    if (playerWindowFillActive()) playerFullscreenLostAt = Date.now();
+    setPlayerWindowFill(false);
+    return;
+  }
+  const lostRecently = playerFullscreenLostAt
+    && Date.now() - playerFullscreenLostAt <= PLAYER_FILL_REENTRY_WINDOW_MS;
+  playerFullscreenLostAt = 0;
+  if (lostRecently && el.playerDialog.open && !document.fullscreenElement) {
+    setPlayerWindowFill(true);
+  }
+});
+el.playerDialog.addEventListener("cancel", (event) => {
+  if (!playerWindowFillActive()) return;
+  event.preventDefault();
+  setPlayerWindowFill(false);
+});
+el.playerDialog.addEventListener("pointermove", wakePlayerFillCursor);
 window.addEventListener("pagehide", () => {
   const mayResume = playerSessionMayResumeAfterPageHide();
   const progressState = mayResume && !el.player.paused ? "playing" : "paused";

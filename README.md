@@ -45,6 +45,12 @@ This is meant to avoid Plex cloud remote-access/client limits by using your own 
 
 Release notes cover user-facing changes and intentionally omit deployment-specific and private details.
 
+### 0.26.2
+
+**Fixed**
+
+- The player now fills the window when a fullscreen movie is moved to another monitor and the window manager restores only the window (not the video) to fullscreen. Esc returns to the normal player.
+
 ### 0.26.0
 
 **Added**
