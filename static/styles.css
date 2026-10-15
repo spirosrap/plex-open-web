@@ -189,6 +189,26 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+.password-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.password-field input {
+  padding-right: 68px;
+}
+
+.login-row .password-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 60px;
+  background: transparent;
+  color: var(--text);
+  padding: 0 10px;
+}
+
 .error-text {
   min-height: 22px;
   color: var(--danger);

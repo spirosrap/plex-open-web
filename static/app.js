@@ -136,6 +136,7 @@ const el = {
   loginVersion: document.querySelector("#login-version"),
   loginTheme: document.querySelector("#login-theme"),
   password: document.querySelector("#password"),
+  passwordToggle: document.querySelector("#password-toggle"),
   libraries: document.querySelector("#libraries"),
   deviceDownloads: document.querySelector("#device-downloads"),
   deviceDownloadsSummary: document.querySelector("#device-downloads-summary"),
@@ -287,7 +288,15 @@ async function api(path, options = {}) {
   return data;
 }
 
+function setPasswordVisible(visible) {
+  el.password.type = visible ? "text" : "password";
+  el.passwordToggle.textContent = visible ? "Hide" : "Show";
+  el.passwordToggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+  el.passwordToggle.setAttribute("aria-pressed", String(visible));
+}
+
 function showLogin() {
+  setPasswordVisible(false);
   el.app.hidden = true;
   el.login.hidden = false;
   el.password.focus();
@@ -4374,9 +4383,15 @@ async function boot() {
   await loadLibraries();
 }
 
+el.passwordToggle.addEventListener("click", () => {
+  setPasswordVisible(el.password.type === "password");
+  el.password.focus({ preventScroll: true });
+});
+
 el.loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   el.loginError.textContent = "";
+  setPasswordVisible(false);
   try {
     await api("/api/login", {
       method: "POST",

@@ -17,7 +17,7 @@
         document.documentElement.dataset.resolvedTheme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=__APP_VERSION__" />
+    <link rel="stylesheet" href="/styles.css?v=__APP_VERSION__&amp;ui=password-visibility-1" />
   </head>
   <body>
     <main id="login" class="login-shell" hidden>
@@ -35,7 +35,10 @@
         </div>
         <label for="password">Password</label>
         <div class="login-row">
-          <input id="password" name="password" type="password" autocomplete="current-password" autofocus />
+          <div class="password-field">
+            <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" autofocus />
+            <button id="password-toggle" class="password-toggle" type="button" aria-controls="password" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
           <button type="submit">Sign in</button>
         </div>
         <p id="login-error" class="error-text" aria-live="polite"></p>
@@ -351,6 +354,6 @@
       </section>
     </dialog>
 
-    <script src="/app.js?v=__APP_VERSION__" type="module"></script>
+    <script src="/app.js?v=__APP_VERSION__&amp;ui=password-visibility-1" type="module"></script>
   </body>
 </html>
