@@ -17,134 +17,167 @@
         document.documentElement.dataset.resolvedTheme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=__APP_VERSION__&amp;ui=password-visibility-1" />
+    <link rel="stylesheet" href="/styles.css?v=__APP_VERSION__&amp;ui=cinema-1" />
   </head>
   <body>
     <main id="login" class="login-shell" hidden>
+      <label class="theme-picker" title="Color theme">
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#Monitor"></use></svg>
+        <select id="login-theme" aria-label="Color theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#ChevronDown"></use></svg>
+      </label>
       <form id="login-form" class="login-panel">
-        <div class="brand-mark">POW</div>
-        <h1>Plex Open Web</h1>
-        <p id="login-version" class="app-version">Version __APP_VERSION__</p>
-        <div class="theme-field">
-          <label for="login-theme">Color theme</label>
-          <select id="login-theme">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </div>
+        <h1 class="brand"><span class="brand-mark" aria-hidden="true"></span>Plex Open Web</h1>
         <label for="password">Password</label>
-        <div class="login-row">
-          <div class="password-field">
-            <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" autofocus />
-            <button id="password-toggle" class="password-toggle" type="button" aria-controls="password" aria-label="Show password" aria-pressed="false">Show</button>
-          </div>
-          <button type="submit">Sign in</button>
+        <div class="password-field">
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#LockKeyhole"></use></svg>
+          <input id="password" name="password" type="password" placeholder="Enter password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required autofocus />
+          <button id="password-toggle" type="button" aria-controls="password" aria-label="Show password" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Eye"></use></svg></button>
         </div>
+        <button type="submit" class="primary-button">Sign in <svg class="icon" aria-hidden="true"><use href="/icons.svg#ArrowRight"></use></svg></button>
         <p id="login-error" class="error-text" aria-live="polite"></p>
       </form>
+      <small id="login-version">Version __APP_VERSION__</small>
     </main>
 
-    <main id="app" class="app-shell" hidden>
-      <aside class="sidebar">
-        <div class="brand">
-          <div class="brand-mark">POW</div>
-          <div>
-            <strong>Plex Open Web</strong>
-            <span id="server-name">Media server</span>
-            <span id="app-version" class="app-version">Version __APP_VERSION__</span>
-          </div>
-        </div>
-        <nav id="libraries" class="library-list" aria-label="Libraries"></nav>
-        <button id="device-downloads" class="library-button device-downloads-button" type="button" hidden>
-          <span>Downloads</span>
-          <small id="device-downloads-summary">This browser</small>
-        </button>
-        <div class="sidebar-footer">
-          <label class="theme-field" for="app-theme">
-            <span>Color theme</span>
-            <select id="app-theme">
-              <option value="system">System</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
-          <button id="logout" class="ghost-button">Sign out</button>
-        </div>
-      </aside>
-
-      <section class="content">
-        <header class="topbar">
-          <div>
-            <div id="breadcrumbs" class="breadcrumbs"></div>
-            <h1 id="view-title">Library</h1>
-          </div>
-          <form id="search-form" class="search">
-            <input id="search-input" type="search" placeholder="Search" autocomplete="off" />
-            <button type="submit">Search</button>
+    <main id="app" hidden>
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Plex Open Web</div>
+          <nav id="libraries" class="library-list" aria-label="Libraries"></nav>
+          <button id="search-toggle" class="tool" type="button" aria-label="Search" title="Search" aria-expanded="false" aria-controls="search-form"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Search"></use></svg></button>
+          <form id="search-form" role="search">
+            <button type="submit" aria-label="Search" title="Search"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Search"></use></svg></button>
+            <input id="search-input" type="search" placeholder="Search movies and shows" aria-label="Search movies and shows" autocomplete="off" />
+            <button id="search-clear" type="button" title="Clear search" aria-label="Clear search" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
           </form>
-        </header>
-
-        <div class="toolbar">
-          <div class="segmented" role="tablist" aria-label="View">
-            <button class="view-button" data-view="continue">Continue</button>
-            <button class="view-button" data-view="recent">Recent</button>
-            <button class="view-button active" data-view="all">All</button>
-            <button class="view-button" data-view="unwatched">Unwatched</button>
-            <button class="view-button" data-view="collections">Collections</button>
-            <button class="view-button" data-view="mylist">My List</button>
-            <button class="view-button" data-view="queue">Queue</button>
-          </div>
-          <div class="toolbar-actions">
-            <select id="genre-filter" aria-label="Genre">
-              <option value="">All genres</option>
-            </select>
-            <select id="sort" aria-label="Sort">
-              <option value="addedAt:desc">Recently added</option>
-              <option value="titleSort">Title</option>
-              <option value="year:desc">Year</option>
-              <option value="lastViewedAt:desc">Recently watched</option>
-            </select>
-            <button id="surprise-me" class="secondary-button" type="button">Surprise me</button>
-            <button id="scan-library" class="scan-button" type="button" title="Ask Plex to scan this library">Scan library</button>
-          </div>
+          <button id="device-downloads" class="tool" type="button" aria-label="Downloads" aria-describedby="device-downloads-summary" title="Downloads" hidden>
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#Download"></use></svg><span id="device-downloads-summary" hidden>This browser</span>
+          </button>
+          <button id="settings" class="tool" type="button" aria-label="Settings" title="Settings"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Settings"></use></svg></button>
         </div>
+      </header>
 
-        <div id="status" class="status" aria-live="polite"></div>
-        <section id="grid" class="media-grid" aria-live="polite"></section>
-        <button id="load-more" class="load-more-button" type="button" hidden>Load more</button>
-      </section>
+      <div class="content">
+        <section id="continue-section" aria-labelledby="continue-heading" hidden>
+          <div class="section-row">
+            <h2 id="continue-heading">Continue watching</h2>
+            <div id="continue-controls">
+              <button id="continue-prev" class="tool" title="Previous titles" aria-label="Previous titles"><svg class="icon" aria-hidden="true"><use href="/icons.svg#ChevronLeft"></use></svg></button>
+              <button id="continue-next" class="tool" title="Next titles" aria-label="Next titles"><svg class="icon" aria-hidden="true"><use href="/icons.svg#ChevronRight"></use></svg></button>
+            </div>
+          </div>
+          <div id="continue-row"></div>
+        </section>
+
+        <section class="library" aria-labelledby="view-title">
+          <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+          <div class="library-heading">
+            <div class="title-group">
+              <h1 id="view-title">Library</h1>
+              <span id="item-count"></span>
+            </div>
+            <button id="filters-toggle" class="tool" type="button" aria-label="Sort and filter" title="Sort and filter" aria-expanded="false" aria-controls="filters"><svg class="icon" aria-hidden="true"><use href="/icons.svg#SlidersHorizontal"></use></svg></button>
+            <div id="filters">
+              <label class="select-field">
+                <svg class="icon" aria-hidden="true"><use href="/icons.svg#ListFilter"></use></svg>
+                <select id="genre-filter" aria-label="Genre">
+                  <option value="">All genres</option>
+                </select>
+                <svg class="icon" aria-hidden="true"><use href="/icons.svg#ChevronDown"></use></svg>
+              </label>
+              <label class="select-field">
+                <svg class="icon" aria-hidden="true"><use href="/icons.svg#ArrowDownWideNarrow"></use></svg>
+                <select id="sort" aria-label="Sort">
+                  <option value="addedAt:desc">Recently added</option>
+                  <option value="titleSort">Title</option>
+                  <option value="year:desc">Year</option>
+                  <option value="lastViewedAt:desc">Recently watched</option>
+                </select>
+                <svg class="icon" aria-hidden="true"><use href="/icons.svg#ChevronDown"></use></svg>
+              </label>
+            </div>
+            <button id="surprise-me" class="tool" type="button" title="Surprise me"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Shuffle"></use></svg><span>Surprise me</span></button>
+            <button id="scan-library" class="tool" type="button" title="Scan library" aria-label="Scan library"><svg class="icon" aria-hidden="true"><use href="/icons.svg#RefreshCw"></use></svg></button>
+          </div>
+          <nav class="views" aria-label="Library view">
+            <button class="view-button active" data-view="all">All</button>
+            <button class="view-button" data-view="recent">Recent</button>
+            <button class="view-button" data-view="unwatched">Unwatched</button>
+            <button id="more-views" class="view-button" aria-controls="other-views" aria-expanded="false">
+              <span>More</span><svg class="icon" aria-hidden="true"><use href="/icons.svg#ChevronDown"></use></svg>
+            </button>
+            <div id="other-views">
+              <button class="view-button" data-view="continue">Continue</button>
+              <button class="view-button" data-view="collections">Collections</button>
+              <button class="view-button" data-view="mylist"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Bookmark"></use></svg>My List</button>
+              <button class="view-button" data-view="queue"><svg class="icon" aria-hidden="true"><use href="/icons.svg#ListVideo"></use></svg>Queue</button>
+            </div>
+          </nav>
+          <div id="status" class="status" aria-live="polite"></div>
+          <section id="grid" class="media-grid" aria-label="Titles" aria-live="polite"></section>
+          <button id="load-more" class="load-more-button" type="button" hidden>Load more</button>
+        </section>
+      </div>
     </main>
 
-    <dialog id="details-dialog" class="details-dialog">
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <header class="section-row">
+        <h2 id="settings-title">Settings</h2>
+        <button class="icon-button" id="settings-close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
+      </header>
+      <label for="app-theme">Color theme
+        <select id="app-theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label for="show-continue">Continue watching row
+        <input type="checkbox" id="show-continue" checked />
+      </label>
+      <footer>
+        <div><strong id="server-name">Media server</strong><small id="app-version">Version __APP_VERSION__</small></div>
+        <button id="logout" class="secondary-button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#LogOut"></use></svg>Sign out</button>
+      </footer>
+    </dialog>
+
+    <dialog id="details-dialog" class="details-dialog" aria-labelledby="details-title">
       <div class="details-layout">
         <img id="details-poster" alt="" />
-        <section>
-          <div class="details-head">
-            <div>
-              <p id="details-kicker"></p>
-              <h2 id="details-title"></h2>
-            </div>
-            <button id="details-close" class="icon-button" aria-label="Close">x</button>
-          </div>
-          <p id="details-summary"></p>
+        <div class="details-head">
+          <button id="details-close" class="icon-button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
+          <p id="details-kicker"></p>
+          <h2 id="details-title"></h2>
           <div id="details-meta" class="meta-row"></div>
+        </div>
+        <div class="details-actions">
+          <button id="details-play" class="primary-button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Play"></use></svg><span>Play</span></button>
+          <button id="details-start-over" class="secondary-button" hidden>Start over</button>
+          <button id="details-open" class="primary-button">Open</button>
+          <button id="details-subtitles" class="secondary-button"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Captions"></use></svg>Subtitles</button>
+          <button id="details-previous-episode" class="secondary-button" hidden>Previous episode</button>
+          <button id="details-next-episode" class="secondary-button" hidden>Next episode</button>
+        </div>
+        <p id="details-summary"></p>
+        <div class="details-actions details-library">
+          <button id="details-my-list" class="secondary-button">Add to My List</button>
+          <button id="details-play-queue" class="secondary-button">Add to Queue</button>
+          <button id="details-watch-state" class="secondary-button">Mark watched</button>
+          <button id="details-collections" class="secondary-button" hidden>Collections</button>
+        </div>
+        <details id="details-manage">
+          <summary>Manage media</summary>
           <div class="details-actions">
-            <button id="details-play" class="primary-button">Play</button>
-            <button id="details-start-over" class="secondary-button" hidden>Start over</button>
-            <button id="details-open" class="secondary-button">Open</button>
-            <button id="details-previous-episode" class="secondary-button" hidden>Previous episode</button>
-            <button id="details-next-episode" class="secondary-button" hidden>Next episode</button>
-            <button id="details-subtitles" class="secondary-button">Subtitles</button>
-            <button id="details-watch-state" class="secondary-button">Mark watched</button>
-            <button id="details-my-list" class="secondary-button">Add to My List</button>
-            <button id="details-play-queue" class="secondary-button">Add to Queue</button>
-            <button id="details-collections" class="secondary-button" hidden>Collections</button>
             <button id="details-fix-match" class="secondary-button" hidden>Fix match</button>
             <button id="details-refresh-metadata" class="secondary-button" hidden>Refresh metadata</button>
             <button id="details-delete-media" class="secondary-button danger-button" hidden>Delete from disk</button>
           </div>
-        </section>
+        </details>
       </div>
     </dialog>
 
@@ -154,7 +187,7 @@
           <p>Offline storage</p>
           <h2 id="device-downloads-title">Downloads</h2>
         </div>
-        <button id="device-downloads-close" class="icon-button" type="button" aria-label="Close">x</button>
+        <button id="device-downloads-close" class="icon-button" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
       </header>
       <section class="device-storage-overview" aria-label="Browser storage">
         <div>
@@ -195,7 +228,7 @@
           <p>Plex metadata</p>
           <h2 id="match-title">Fix match</h2>
         </div>
-        <button id="match-close" class="icon-button" type="button" aria-label="Close">x</button>
+        <button id="match-close" class="icon-button" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
       </header>
       <form id="match-form" class="match-form">
         <label for="match-query">
@@ -226,7 +259,7 @@
             <p>Permanent deletion</p>
             <h2 id="media-delete-title">Delete from disk?</h2>
           </div>
-          <button id="media-delete-close" class="icon-button" type="button" aria-label="Close">x</button>
+          <button id="media-delete-close" class="icon-button" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
         </header>
         <div id="media-delete-status" class="media-delete-status" aria-live="polite">Inspecting files...</div>
         <div id="media-delete-plan" hidden>
@@ -251,7 +284,7 @@
           <p>Plex collections</p>
           <h2 id="collection-title">Manage collections</h2>
         </div>
-        <button id="collection-close" class="icon-button" aria-label="Close">x</button>
+        <button id="collection-close" class="icon-button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
       </header>
       <form id="collection-create-form" class="collection-create-form">
         <input id="collection-create-title" type="text" maxlength="120" placeholder="New collection name" autocomplete="off" />
@@ -275,36 +308,40 @@
       </form>
     </dialog>
 
-    <dialog id="player-dialog" class="player-dialog">
+    <dialog id="player-dialog" class="player-dialog" aria-labelledby="player-title">
       <header>
         <strong id="player-title"></strong>
         <div class="player-controls">
           <span id="playback-mode" class="playback-mode"></span>
-          <label for="playback-speed">Speed</label>
-          <select id="playback-speed" aria-label="Playback speed">
+          <select id="playback-speed" aria-label="Playback speed" title="Playback speed">
             <option value="0.75">0.75x</option>
             <option value="1">1x</option>
             <option value="1.25">1.25x</option>
             <option value="1.5">1.5x</option>
             <option value="2">2x</option>
           </select>
-          <label id="subtitle-select-label" for="subtitle-select">Subtitles</label>
-          <select id="subtitle-select"></select>
+          <label id="subtitle-select-label" for="subtitle-select" title="Subtitles"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Captions"></use></svg></label>
+          <select id="subtitle-select" aria-label="Subtitles" title="Subtitles"></select>
+          <button id="player-subtitle-search" class="icon-button" type="button" aria-label="Find subtitles" title="Find subtitles" hidden><svg class="icon" aria-hidden="true"><use href="/icons.svg#Search"></use></svg></button>
           <span id="subtitle-load-status" class="subtitle-load-status" role="status" hidden></span>
-          <button id="player-start-over" class="secondary-button" type="button" hidden>Start over</button>
-          <button id="player-device-save" class="secondary-button" type="button" hidden>Save offline</button>
-          <button id="player-device-delete" class="secondary-button danger-button" type="button" hidden>Delete offline</button>
-          <button id="player-save" class="secondary-button" type="button" hidden>Prepare stream</button>
-          <button id="player-delete-save" class="secondary-button danger-button" type="button" hidden>Delete stream</button>
-          <button id="player-download-original" class="secondary-button" type="button" hidden>Original ZIP</button>
-          <button id="player-subtitle-search" class="secondary-button" type="button" hidden>Find</button>
-          <label id="autoplay-next-label" class="toggle-field" hidden>
-            <input id="autoplay-next" type="checkbox" />
-            <span>Auto next</span>
-          </label>
-          <button id="player-next-episode" class="secondary-button" type="button" hidden>Next episode</button>
-          <button id="player-close" class="icon-button" aria-label="Close">x</button>
         </div>
+        <details id="player-options">
+          <summary class="icon-button" title="Playback options" aria-label="Playback options"><svg class="icon" aria-hidden="true"><use href="/icons.svg#Ellipsis"></use></svg></summary>
+          <div>
+            <button id="player-start-over" class="secondary-button" type="button" hidden>Start over</button>
+            <button id="player-next-episode" class="secondary-button" type="button" hidden>Next episode</button>
+            <label id="autoplay-next-label" class="toggle-field" hidden>
+              <input id="autoplay-next" type="checkbox" />
+              <span>Auto next</span>
+            </label>
+            <button id="player-device-save" class="secondary-button" type="button" hidden>Save offline</button>
+            <button id="player-device-delete" class="secondary-button danger-button" type="button" hidden>Delete offline</button>
+            <button id="player-save" class="secondary-button" type="button" hidden>Prepare stream</button>
+            <button id="player-delete-save" class="secondary-button danger-button" type="button" hidden>Delete stream</button>
+            <button id="player-download-original" class="secondary-button" type="button" hidden>Original ZIP</button>
+          </div>
+        </details>
+        <button id="player-close" class="icon-button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
       </header>
       <div class="player-stage">
         <video id="player" controls playsinline webkit-playsinline preload="auto"></video>
@@ -323,7 +360,7 @@
           <p>Subtitles</p>
           <h2>Choose subtitles</h2>
         </div>
-        <button id="subtitle-close" class="icon-button" aria-label="Close">x</button>
+        <button id="subtitle-close" class="icon-button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#X"></use></svg></button>
       </header>
       <section class="subtitle-available" aria-labelledby="subtitle-available-heading">
         <div class="subtitle-section-heading">
@@ -354,6 +391,6 @@
       </section>
     </dialog>
 
-    <script src="/app.js?v=__APP_VERSION__&amp;ui=password-visibility-1" type="module"></script>
+    <script src="/app.js?v=__APP_VERSION__&amp;ui=cinema-1" type="module"></script>
   </body>
 </html>

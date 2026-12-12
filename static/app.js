@@ -13,6 +13,8 @@ const state = {
   sort: "addedAt:desc",
   stack: [],
   currentItems: [],
+  showContinue: true,
+  continueController: null,
   pageSize: 24,
   libraryStart: 0,
   libraryTotal: 0,
@@ -112,6 +114,7 @@ const SUBTITLE_WINDOW_LEAD_MS = 2 * 60 * 1000;
 const SUBTITLE_WINDOW_BUCKET_MS = 5 * 60 * 1000;
 
 const savedBrowse = readBrowsePreferences();
+state.showContinue = savedBrowse.showContinue !== false;
 state.preferredLibraryKey = typeof savedBrowse.libraryKey === "string" ? savedBrowse.libraryKey : "";
 state.genreKeysByLibrary = normalizeGenrePreferences(savedBrowse.genreKeys);
 state.selectedView = VIEW_VALUES.has(savedBrowse.view) ? savedBrowse.view : "all";
@@ -143,9 +146,21 @@ const el = {
   logout: document.querySelector("#logout"),
   appVersion: document.querySelector("#app-version"),
   appTheme: document.querySelector("#app-theme"),
+  settingsDialog: document.querySelector("#settings-dialog"),
+  showContinue: document.querySelector("#show-continue"),
+  continueSection: document.querySelector("#continue-section"),
+  continueRow: document.querySelector("#continue-row"),
+  continuePrev: document.querySelector("#continue-prev"),
+  continueNext: document.querySelector("#continue-next"),
   serverName: document.querySelector("#server-name"),
   breadcrumbs: document.querySelector("#breadcrumbs"),
   viewTitle: document.querySelector("#view-title"),
+  itemCount: document.querySelector("#item-count"),
+  filtersToggle: document.querySelector("#filters-toggle"),
+  searchToggle: document.querySelector("#search-toggle"),
+  searchClear: document.querySelector("#search-clear"),
+  moreViews: document.querySelector("#more-views"),
+  otherViews: document.querySelector("#other-views"),
   searchForm: document.querySelector("#search-form"),
   searchInput: document.querySelector("#search-input"),
   status: document.querySelector("#status"),
@@ -155,13 +170,14 @@ const el = {
   sort: document.querySelector("#sort"),
   surpriseMe: document.querySelector("#surprise-me"),
   scanLibrary: document.querySelector("#scan-library"),
-  viewButtons: [...document.querySelectorAll(".view-button")],
+  viewButtons: [...document.querySelectorAll(".view-button[data-view]")],
   detailsDialog: document.querySelector("#details-dialog"),
   detailsPoster: document.querySelector("#details-poster"),
   detailsKicker: document.querySelector("#details-kicker"),
   detailsTitle: document.querySelector("#details-title"),
   detailsSummary: document.querySelector("#details-summary"),
   detailsMeta: document.querySelector("#details-meta"),
+  detailsManage: document.querySelector("#details-manage"),
   detailsPlay: document.querySelector("#details-play"),
   detailsStartOver: document.querySelector("#details-start-over"),
   detailsOpen: document.querySelector("#details-open"),
@@ -231,6 +247,7 @@ const el = {
   collectionNameCancel: document.querySelector("#collection-name-cancel"),
   collectionNameSave: document.querySelector("#collection-name-save"),
   playerDialog: document.querySelector("#player-dialog"),
+  playerOptions: document.querySelector("#player-options"),
   playerTitle: document.querySelector("#player-title"),
   playbackMode: document.querySelector("#playback-mode"),
   playbackSpeed: document.querySelector("#playback-speed"),
@@ -288,10 +305,15 @@ async function api(path, options = {}) {
   return data;
 }
 
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true"><use href="/icons.svg#${name}"></use></svg>`;
+}
+
 function setPasswordVisible(visible) {
   el.password.type = visible ? "text" : "password";
-  el.passwordToggle.textContent = visible ? "Hide" : "Show";
-  el.passwordToggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+  el.passwordToggle.innerHTML = icon(visible ? "EyeOff" : "Eye");
+  el.passwordToggle.title = visible ? "Hide password" : "Show password";
+  el.passwordToggle.setAttribute("aria-label", el.passwordToggle.title);
   el.passwordToggle.setAttribute("aria-pressed", String(visible));
 }
 
@@ -321,6 +343,8 @@ function applyTheme(value, { persist = true } = {}) {
   document.documentElement.dataset.resolvedTheme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   el.loginTheme.value = theme;
   el.appTheme.value = theme;
+  const symbol = { dark: "Moon", light: "Sun", system: "Monitor" }[theme];
+  document.querySelector(".theme-picker use").setAttribute("href", `/icons.svg#${symbol}`);
   if (persist) {
     try {
       localStorage.setItem(THEME_KEY, theme);
@@ -344,6 +368,7 @@ function persistBrowsePreferences() {
     localStorage.setItem(BROWSE_KEY, JSON.stringify({
       libraryKey: state.selectedLibrary?.key || state.preferredLibraryKey || "",
       genreKeys: state.genreKeysByLibrary,
+      showContinue: state.showContinue,
       view: state.selectedView,
       sort: state.sort,
     }));
@@ -382,10 +407,19 @@ function renderGenreFilter() {
     || state.genresLoading
     || !state.genres.length
     || ["collections", "mylist", "queue"].includes(state.selectedView);
+  el.filtersToggle.hidden = el.genreFilter.disabled && el.sort.disabled;
+  el.filtersToggle.classList.toggle("filtered", Boolean(activeGenreKey()) || (!el.sort.disabled && state.sort !== "addedAt:desc"));
 }
 
 function syncBrowseControls() {
-  el.viewButtons.forEach((button) => button.classList.toggle("active", button.dataset.view === state.selectedView));
+  el.viewButtons.forEach((button) => {
+    const active = button.dataset.view === state.selectedView;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  const extraView = el.otherViews.querySelector(".active");
+  el.moreViews.classList.toggle("active", Boolean(extraView));
+  el.moreViews.querySelector("span").textContent = extraView?.textContent || "More";
   el.sort.value = state.sort;
   el.sort.disabled = ["continue", "collections", "mylist", "queue"].includes(state.selectedView);
   renderGenreFilter();
@@ -402,6 +436,15 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () 
 function setStatus(message = "", kind = "") {
   el.status.textContent = message;
   el.status.dataset.kind = kind;
+}
+
+function revealTab(button) {
+  const row = button.parentElement;
+  const tabRect = button.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  if (tabRect.left < rowRect.left || tabRect.right > rowRect.right) {
+    row.scrollLeft += tabRect.left - rowRect.left - (row.clientWidth - tabRect.width) / 2;
+  }
 }
 
 function labelFor(item) {
@@ -506,14 +549,19 @@ function subtitleSearchTitle(item) {
   return [title, item.year || item.originallyAvailableAt?.slice(0, 4)].filter(Boolean).join(" ");
 }
 
-function posterMarkup(item, index = Number.MAX_SAFE_INTEGER) {
-  if (item.posterUrl) {
-    const firstViewport = index < 4;
-    return `<img loading="${firstViewport ? "eager" : "lazy"}" decoding="async" fetchpriority="${firstViewport ? "high" : "low"}" src="${escapeAttr(item.posterUrl)}" alt="">`;
-  }
-  const letter = (item.title || "?").trim().slice(0, 1).toUpperCase();
-  return `<div class="poster-fallback">${escapeHtml(letter)}</div>`;
+function artwork(item, index, landscape = false) {
+  const url = (landscape && item.artUrl) || item.posterUrl;
+  const letter = Array.from((item.title || "?").trim())[0] || "?";
+  const fallback = `<span class="poster-fallback">${escapeHtml(letter.toUpperCase())}</span>`;
+  if (!url) return fallback;
+  const eager = index < (landscape ? 3 : 6);
+  return `${fallback}<img loading="${eager ? "eager" : "lazy"}" decoding="async" fetchpriority="${eager ? "high" : "low"}" src="${escapeAttr(url)}" alt="">`;
 }
+
+// Keep an initial visible if Plex has no artwork or an image fails to load.
+el.app.addEventListener("error", (event) => {
+  if (event.target.matches(".poster-button img, .continue-card img")) event.target.remove();
+}, true);
 
 function itemCanOpen(item) {
   return ["show", "season", "collection"].includes(item.type);
@@ -523,97 +571,173 @@ function itemIsPlayable(item) {
   return ["movie", "episode"].includes(item.type);
 }
 
+function libraryLabel(library) {
+  const label = { movie: "Movies", show: "TV Shows" }[library.type];
+  const unique = state.libraries.filter((entry) => entry.type === library.type).length === 1;
+  return label && unique ? label : library.title;
+}
+
 function renderLibraries() {
-  el.libraries.innerHTML = "";
+  el.libraries.replaceChildren();
   for (const library of state.libraries) {
     const button = document.createElement("button");
     button.className = "library-button";
-    button.dataset.active = state.selectedLibrary?.key === library.key ? "true" : "false";
-    button.innerHTML = `<span>${escapeHtml(library.title)}</span><small>${escapeHtml(library.type)}</small>`;
+    button.title = library.title;
+    button.setAttribute("aria-pressed", String(state.selectedLibrary?.key === library.key));
+    const symbol = { movie: "Film", show: "Tv" }[library.type] || "Layers";
+    button.innerHTML = `${icon(symbol)}<span>${escapeHtml(libraryLabel(library))}</span>`;
     button.addEventListener("click", () => selectLibrary(library.key));
     el.libraries.append(button);
   }
+  const selected = el.libraries.querySelector('[aria-pressed="true"]');
+  if (selected) revealTab(selected);
   renderDeviceDownloadsButton();
-  el.libraries.append(el.deviceDownloads);
   updateScanButton();
   updateSurpriseButton();
 }
 
 function updateScanButton() {
-  if (!el.scanLibrary) return;
   el.scanLibrary.disabled = !state.selectedLibrary || state.scanInProgress;
-  el.scanLibrary.textContent = state.scanInProgress ? "Scanning..." : "Scan library";
+  el.scanLibrary.title = state.scanInProgress ? "Scanning..." : "Scan library";
+  el.scanLibrary.setAttribute("aria-label", el.scanLibrary.title);
+  el.scanLibrary.setAttribute("aria-busy", String(state.scanInProgress));
 }
 
 function updateSurpriseButton() {
-  if (!el.surpriseMe) return;
   const queueView = state.selectedView === "queue";
+  el.surpriseMe.hidden = state.selectedView === "mylist";
   el.surpriseMe.disabled = !state.selectedLibrary
     || state.surpriseInProgress
-    || state.selectedView === "mylist"
     || (queueView && !state.currentItems.length);
-  el.surpriseMe.textContent = queueView
-    ? "Play queue"
-    : state.surpriseInProgress
-      ? "Choosing..."
-      : "Surprise me";
+  const label = queueView ? "Play queue" : state.surpriseInProgress ? "Choosing..." : "Surprise me";
+  el.surpriseMe.title = label;
+  el.surpriseMe.setAttribute("aria-label", label);
+  el.surpriseMe.innerHTML = `${icon(queueView ? "Play" : "Shuffle")}<span>${label}</span>`;
 }
 
 function renderBreadcrumbs() {
-  const parts = [];
-  if (state.selectedLibrary) {
-    parts.push({ title: state.selectedLibrary.title, index: -1 });
-  }
-  state.stack.forEach((entry, index) => parts.push({ title: entry.title, index }));
-  el.breadcrumbs.innerHTML = "";
-  parts.forEach((part, i) => {
+  el.breadcrumbs.replaceChildren();
+  if (!state.stack.length || !state.selectedLibrary) return;
+  const parents = [{ title: libraryLabel(state.selectedLibrary) }, ...state.stack.slice(0, -1)];
+  parents.forEach((part, index) => {
     const button = document.createElement("button");
     button.textContent = part.title;
     button.addEventListener("click", () => {
-      if (part.index === -1) {
-        state.stack = [];
+      state.stack = state.stack.slice(0, index);
+      if (index === 0) {
         loadLibrary();
       } else {
-        state.stack = state.stack.slice(0, part.index + 1);
         renderItems(state.stack.at(-1).items);
       }
     });
     el.breadcrumbs.append(button);
-    if (i < parts.length - 1) {
-      const sep = document.createElement("span");
-      sep.textContent = "/";
-      el.breadcrumbs.append(sep);
-    }
+    el.breadcrumbs.insertAdjacentHTML("beforeend", icon("ChevronRight"));
   });
 }
 
+function updateContinueControls() {
+  const row = el.continueRow;
+  const end = row.scrollWidth - row.clientWidth;
+  el.continuePrev.parentElement.hidden = end <= 1;
+  el.continuePrev.disabled = row.scrollLeft < 1;
+  el.continueNext.disabled = row.scrollLeft >= end - 1;
+}
+
+function continueCard(item, index) {
+  const offset = resumeTimeMsFor(item);
+  const minutes = Math.ceil((Number(item.duration || item.media?.duration) - offset) / 60000);
+  const duration = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  const remaining = minutes > 0 && offset ? `${duration} left` : item.durationText;
+  const subtitle = [episodeCode(item), remaining].filter(Boolean).join(" • ");
+  const button = document.createElement("button");
+  button.className = "continue-card";
+  button.title = `${offset ? "Resume" : "Play"} ${displayTitle(item)}`;
+  button.setAttribute("aria-label", [button.title, subtitle].filter(Boolean).join(", "));
+  button.innerHTML = `
+    ${artwork(item, index, true)}
+    <span class="continue-caption">
+      <span class="play-symbol">${icon("Play")}</span>
+      <span class="continue-copy">
+        <strong>${escapeHtml(item.grandparentTitle || item.title)}</strong>
+        <span>${escapeHtml(subtitle)}</span>
+      </span>
+    </span>
+    ${progressMarkup(item)}`;
+  button.addEventListener("click", () => playItem(item));
+  return button;
+}
+
+function hideContinueRow() {
+  state.continueController?.abort();
+  el.continueSection.hidden = true;
+  el.continueSection.removeAttribute("aria-busy");
+  el.continueRow.replaceChildren();
+}
+
+async function refreshContinueRow() {
+  const library = state.selectedLibrary;
+  if (!state.showContinue || !library || state.selectedView !== "all" || activeGenreKey() || state.stack.length) {
+    hideContinueRow();
+    return;
+  }
+  state.continueController?.abort();
+  const controller = new AbortController();
+  state.continueController = controller;
+  // Reserve the row before painting the grid so the first posters stay in place.
+  if (el.continueSection.hidden) {
+    el.continueSection.setAttribute("aria-busy", "true");
+    el.continueRow.innerHTML = '<div class="continue-placeholder skeleton-card" aria-hidden="true"></div>'.repeat(5);
+    el.continueSection.hidden = false;
+  }
+  try {
+    const data = await api(`/api/library/${encodeURIComponent(library.key)}?view=continue`, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    // Share objects with the grid so playback updates both copies of a title.
+    const byKey = new Map(state.currentItems.map((item) => [item.ratingKey, item]));
+    const items = (data.items || []).filter(itemIsPlayable).slice(0, 12)
+      .map((item) => byKey.get(item.ratingKey) || item);
+    el.continueRow.replaceChildren(...items.map(continueCard));
+    el.continueSection.removeAttribute("aria-busy");
+    el.continueSection.hidden = !items.length;
+    updateContinueControls();
+  } catch {
+    // The library remains usable when Plex's On Deck feed is unavailable.
+    if (!controller.signal.aborted) hideContinueRow();
+  }
+}
+
 function createMediaCard(item, index) {
-  const inMyList = Boolean(item.ratingKey && state.myListKeys.has(String(item.ratingKey)));
-  const inPlayQueue = Boolean(item.ratingKey && state.playQueueKeys.has(String(item.ratingKey)));
-  const subtitleStack = Number(inMyList) + Number(inPlayQueue);
+  const inMyList = item.ratingKey && state.myListKeys.has(String(item.ratingKey));
+  const inPlayQueue = item.ratingKey && state.playQueueKeys.has(String(item.ratingKey));
   const resumeMs = resumeTimeMsFor(item);
   const card = document.createElement("article");
   card.className = "media-card";
   card.dataset.itemIndex = String(index);
+  const title = escapeAttr(displayTitle(item));
+  const label = escapeHtml(labelFor(item));
+  const collection = item.type === "collection";
+  const playable = itemIsPlayable(item);
+  const playLabel = resumeMs ? "Resume" : "Play";
+  const landscape = item.type === "episode";
   card.innerHTML = `
-    <button class="poster-button" data-action="open">
-      ${posterMarkup(item, index)}
-      ${item.type === "collection" ? '<span class="collection-badge">Collection</span>' : ""}
-      ${item.viewCount && !resumeMs ? '<span class="watched">Watched</span>' : ""}
-      ${inMyList ? '<span class="my-list-badge">My List</span>' : ""}
-      ${inPlayQueue ? `<span class="queue-badge${inMyList ? " stacked" : ""}">Queue</span>` : ""}
-      ${supportedSubtitles(item).length ? `<span class="subtitle-badge${subtitleStack ? ` stacked-${subtitleStack}` : ""}">CC</span>` : ""}
-      ${progressMarkup(item)}
-    </button>
+    <div class="artwork${landscape ? " episode-art" : ""}">
+      <button class="poster-button" data-action="open" aria-label="${itemCanOpen(item) ? "Open" : "Details for"} ${title}">
+        ${artwork(item, index)}
+        <span class="badges">
+          ${item.viewCount && !resumeMs ? `<span class="watched" title="Watched">${icon("Check")}</span>` : ""}
+          ${inMyList ? `<span title="My List">${icon("Bookmark")}</span>` : ""}
+          ${inPlayQueue ? `<span title="Queue">${icon("ListVideo")}</span>` : ""}
+        </span>
+        ${progressMarkup(item)}
+      </button>
+      ${playable ? `<button data-action="play" class="quick-play play-symbol" aria-label="${playLabel} ${title}" title="${playLabel}">${icon("Play")}</button>` : ""}
+    </div>
     <div class="card-body">
-      <h3>${escapeHtml(item.title)}</h3>
-      <p>${escapeHtml(labelFor(item))}</p>
-      <div class="card-actions">
-        ${itemIsPlayable(item) ? `<button data-action="play" class="mini-primary">${resumeMs ? "Resume" : "Play"}</button>` : ""}
-        ${item.type === "collection"
-          ? `<button data-action="open" class="mini-secondary">Open</button>${item.smart ? "" : '<button data-action="delete-collection" class="mini-danger">Delete</button>'}`
-          : '<button data-action="details" class="mini-secondary">Details</button>'}
-      </div>
+      <h3><button data-action="open" title="${title}">${escapeHtml(item.title)}</button></h3>
+      <p><span title="${label}">${label}</span>${supportedSubtitles(item).length ? '<small title="Subtitles available">CC</small>' : ""}</p>
+      ${collection
+        ? item.smart ? "" : `<button data-action="delete-collection" class="card-option" title="Delete collection" aria-label="Delete collection ${title}">${icon("Trash2")}</button>`
+        : `<button data-action="details" class="card-option" aria-label="Details for ${title}" title="Details">${icon("Ellipsis")}</button>`}
     </div>
   `;
   return card;
@@ -624,7 +748,7 @@ function renderLoadingGrid() {
   el.grid.setAttribute("aria-busy", "true");
   el.grid.innerHTML = Array.from({ length: 12 }, () => `
     <article class="media-card skeleton-card" aria-hidden="true">
-      <div class="poster-button skeleton-block"></div>
+      <div class="skeleton-block"></div>
       <div class="card-body">
         <div class="skeleton-line skeleton-title"></div>
         <div class="skeleton-line skeleton-meta"></div>
@@ -638,7 +762,12 @@ function renderItems(items, { append = false } = {}) {
   state.currentItems = items;
   renderBreadcrumbs();
   const current = state.stack.at(-1);
-  el.viewTitle.textContent = current?.title || state.selectedLibrary?.title || "Library";
+  const library = state.selectedLibrary;
+  el.viewTitle.textContent = current?.title || (library ? libraryLabel(library) : "Library");
+  el.itemCount.textContent = items.length ? statusTextForItems(items.length) : "";
+  document.querySelector(".library").classList.toggle("nested", Boolean(current));
+  el.grid.classList.toggle("episodes", Boolean(items.length) && items.every((item) => item.type === "episode"));
+  if (!append) refreshContinueRow();
   el.grid.classList.remove("is-refreshing");
   el.grid.setAttribute("aria-busy", "false");
   if (!append) {
@@ -659,7 +788,7 @@ function renderItems(items, { append = false } = {}) {
     updateSurpriseButton();
     return;
   }
-  setStatus(statusTextForItems(items.length), "muted");
+  setStatus();
   const fragment = document.createDocumentFragment();
   for (let index = previousLength; index < items.length; index += 1) {
     fragment.append(createMediaCard(items[index], index));
@@ -714,14 +843,11 @@ function statusTextForItems(count) {
   const myListView = state.stack.length === 0 && state.selectedView === "mylist";
   const queueView = state.stack.length === 0 && state.selectedView === "queue";
   const nounCount = state.libraryTotal && state.libraryTotal > count ? state.libraryTotal : count;
-  let noun = nounCount === 1 ? "item" : "items";
+  let noun = nounCount === 1 ? "title" : "titles";
   if (collectionsView) noun = nounCount === 1 ? "collection" : "collections";
   if (myListView) noun = nounCount === 1 ? "saved item" : "saved items";
   if (queueView) noun = nounCount === 1 ? "queued item" : "queued items";
-  if (state.libraryTotal && state.libraryTotal > count) {
-    return `${count} of ${state.libraryTotal} ${noun}`;
-  }
-  return `${count} ${noun}`;
+  return `${nounCount.toLocaleString()} ${noun}`;
 }
 
 function updateLoadMore() {
@@ -825,6 +951,7 @@ async function selectLibrary(key) {
   if (!state.selectedLibrary) return;
   state.preferredLibraryKey = state.selectedLibrary.key;
   state.stack = [];
+  window.scrollTo(0, 0);
   resetLibraryPaging();
   persistBrowsePreferences();
   renderLibraries();
@@ -833,6 +960,8 @@ async function selectLibrary(key) {
 
 async function loadBrowse() {
   if (!state.selectedLibrary) return false;
+  resetSearch();
+  hideContinueRow();
   state.libraryAbortController?.abort();
   const controller = new AbortController();
   state.libraryAbortController = controller;
@@ -894,6 +1023,9 @@ function resetLibraryPaging() {
 async function loadLibrary({ append = false } = {}) {
   if (!state.selectedLibrary) return false;
   if (append && state.libraryLoadingMore) return false;
+  if (state.genresLoading && !append) return loadBrowse();
+  resetSearch();
+  if (!append) hideContinueRow();
   state.libraryAbortController?.abort();
   const controller = new AbortController();
   state.libraryAbortController = controller;
@@ -910,7 +1042,7 @@ async function loadLibrary({ append = false } = {}) {
   } else {
     state.libraryLoadingMore = true;
     updateLoadMore();
-    setStatus(`${statusTextForItems(state.currentItems.length)} - loading more...`, "muted");
+    setStatus("Loading more...", "muted");
   }
   const start = append ? state.currentItems.length : 0;
   const params = new URLSearchParams({
@@ -1004,12 +1136,21 @@ async function surpriseMe() {
 }
 
 async function openChildren(item) {
+  state.libraryAbortController?.abort();
+  const requestId = ++state.libraryRequestId;
+  const controller = new AbortController();
+  state.libraryAbortController = controller;
   setStatus("Loading...");
-  state.libraryTotal = 0;
-  updateLoadMore();
-  const data = await api(`/api/children/${encodeURIComponent(item.ratingKey)}`);
-  state.stack.push({ title: item.title, item, items: data.items || [] });
-  renderItems(data.items || []);
+  try {
+    const data = await api(`/api/children/${encodeURIComponent(item.ratingKey)}`, { signal: controller.signal });
+    if (requestId !== state.libraryRequestId) return;
+    state.libraryTotal = 0;
+    state.stack.push({ title: item.title, item, items: data.items || [] });
+    renderItems(data.items || []);
+    window.scrollTo(0, 0);
+  } catch (error) {
+    if (error.name !== "AbortError") setStatus(`Could not open title: ${error.message}`, "error");
+  }
 }
 
 function renderDetailsEpisodeActions(item, neighbors = null) {
@@ -1053,9 +1194,12 @@ async function loadDetailsEpisodeActions(item) {
 }
 
 function openDetails(item) {
+  if (state.detailsItem !== item) el.detailsManage.open = false;
   state.detailsItem = item;
-  el.detailsPoster.src = item.posterUrl || "";
+  if (item.posterUrl) el.detailsPoster.src = item.posterUrl;
+  else el.detailsPoster.removeAttribute("src");
   el.detailsPoster.hidden = !item.posterUrl;
+  el.detailsPoster.classList.toggle("episode-art", item.type === "episode");
   el.detailsKicker.textContent = [item.type, item.year || item.originallyAvailableAt].filter(Boolean).join(" / ");
   el.detailsTitle.textContent = displayTitle(item);
   el.detailsSummary.textContent = item.summary || "";
@@ -1065,7 +1209,7 @@ function openDetails(item) {
     item.contentRating,
     item.durationText,
     item.rating ? `${item.rating}/10` : "",
-    item.media?.videoResolution,
+    item.media?.videoResolution?.toString().replace(/^(\d{3,4})$/, "$1p"),
     resumeMs ? `${percent}% watched` : item.viewCount ? "Watched" : "",
   ]
     .filter(Boolean)
@@ -1073,7 +1217,7 @@ function openDetails(item) {
     .join("");
   el.detailsMeta.innerHTML = meta;
   el.detailsPlay.hidden = !itemIsPlayable(item);
-  el.detailsPlay.textContent = resumeMs
+  el.detailsPlay.querySelector("span").textContent = resumeMs
     ? `Resume ${formatPlaybackPosition(resumeMs)}`
     : "Play";
   el.detailsPlay.onclick = () => {
@@ -1086,6 +1230,7 @@ function openDetails(item) {
   el.detailsStartOver.textContent = resettingProgress ? "Starting..." : "Start over";
   el.detailsStartOver.onclick = () => startItemOver(item);
   el.detailsOpen.hidden = !itemCanOpen(item);
+  el.detailsOpen.textContent = { show: "View seasons", season: "View episodes" }[item.type] || "Open";
   el.detailsOpen.onclick = async () => {
     el.detailsDialog.close();
     await openChildren(item);
@@ -1140,9 +1285,11 @@ function openDetails(item) {
     state.mediaDeletionEnabled && item.ratingKey && ["movie", "episode"].includes(item.type),
   );
   el.detailsDeleteMedia.hidden = !canDeleteMedia;
+  el.detailsManage.hidden = !canFixMatch && !canDeleteMedia;
   el.detailsDeleteMedia.onclick = () => openMediaDelete(item);
   if (!el.detailsDialog.open) {
     el.detailsDialog.showModal();
+    el.detailsDialog.scrollTop = 0;
   }
   loadDetailsEpisodeActions(item);
   if (item.ratingKey && !item._hydrated) {
@@ -2706,6 +2853,7 @@ function renderDeviceDownloadsButton() {
   } else {
     el.deviceDownloadsSummary.textContent = "No saved titles";
   }
+  el.deviceDownloads.title = `Downloads · ${el.deviceDownloadsSummary.textContent}`;
 }
 
 async function refreshDeviceDownloadsSummary() {
@@ -4035,6 +4183,7 @@ function scheduleAutoplayNext() {
 }
 
 async function playItem(item, { startFromBeginning = false } = {}) {
+  el.playerOptions.open = false;
   cancelAutoplayCountdown();
   stopIntroMarkerPolling();
   state.introSkippedRatingKey = null;
@@ -4182,7 +4331,7 @@ function renderAvailableSubtitles(item) {
 
     const button = document.createElement("button");
     button.type = "button";
-    button.className = selected ? "mini-primary" : "mini-secondary";
+    button.className = selected ? "mini-primary" : "secondary-button";
     button.textContent = selected ? "Selected" : "Select";
     button.disabled = selected || state.subtitleSelectionBusy;
     button.setAttribute("aria-pressed", String(selected));
@@ -4346,24 +4495,46 @@ async function downloadSubtitle(result, button) {
   }
 }
 
-async function search(query) {
+function resetSearch() {
   state.searchAbortController?.abort();
+  state.searchAbortController = null;
   state.searchRequestId += 1;
-  if (query.trim().length < 2) {
+  el.searchInput.value = "";
+  el.searchClear.hidden = true;
+  el.searchToggle.setAttribute("aria-expanded", "false");
+}
+
+async function search(query) {
+  query = query.trim();
+  if (query.length < 2) {
+    state.stack = [];
     await loadLibrary();
     return;
   }
-  state.stack = [{ title: `Search: ${query}`, items: [] }];
-  state.libraryTotal = 0;
-  updateLoadMore();
+  state.libraryAbortController?.abort();
+  state.searchAbortController?.abort();
+  state.libraryRequestId += 1;
+  el.grid.classList.remove("is-refreshing");
+  el.grid.setAttribute("aria-busy", "false");
+  el.loadMore.hidden = true;
+  hideContinueRow();
   setStatus("Searching...");
   const controller = new AbortController();
   state.searchAbortController = controller;
-  const requestId = state.searchRequestId;
-  const data = await api(`/api/search?${new URLSearchParams({ query })}`, { signal: controller.signal });
-  if (requestId !== state.searchRequestId) return;
-  state.stack = [{ title: `Search: ${query}`, items: data.items || [] }];
-  renderItems(data.items || []);
+  const requestId = ++state.searchRequestId;
+  try {
+    const data = await api(`/api/search?${new URLSearchParams({ query })}`, { signal: controller.signal });
+    if (requestId !== state.searchRequestId) return;
+    state.stack = [{ title: `Results for “${query}”`, items: data.items || [], search: true }];
+    state.libraryTotal = 0;
+    renderItems(data.items || []);
+    window.scrollTo(0, 0);
+  } finally {
+    if (requestId === state.searchRequestId) {
+      state.searchAbortController = null;
+      updateLoadMore();
+    }
+  }
 }
 
 function escapeHtml(value = "") {
@@ -4383,6 +4554,27 @@ async function boot() {
   await loadLibraries();
 }
 
+el.showContinue.checked = state.showContinue;
+el.showContinue.addEventListener("change", () => {
+  state.showContinue = el.showContinue.checked;
+  persistBrowsePreferences();
+  refreshContinueRow();
+});
+document.querySelector("#settings").addEventListener("click", () => el.settingsDialog.showModal());
+document.querySelector("#settings-close").addEventListener("click", () => el.settingsDialog.close());
+el.detailsPoster.addEventListener("error", () => { el.detailsPoster.hidden = true; });
+el.filtersToggle.addEventListener("click", () => {
+  const expanded = el.filtersToggle.getAttribute("aria-expanded") === "true";
+  el.filtersToggle.setAttribute("aria-expanded", String(!expanded));
+});
+el.continueRow.addEventListener("scroll", updateContinueControls, { passive: true });
+new ResizeObserver(updateContinueControls).observe(el.continueRow);
+for (const [button, direction] of [[el.continuePrev, -1], [el.continueNext, 1]]) {
+  button.addEventListener("click", () => {
+    el.continueRow.scrollBy({ left: direction * el.continueRow.clientWidth });
+  });
+}
+
 el.passwordToggle.addEventListener("click", () => {
   setPasswordVisible(el.password.type === "password");
   el.password.focus({ preventScroll: true });
@@ -4390,6 +4582,11 @@ el.passwordToggle.addEventListener("click", () => {
 
 el.loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const submit = el.loginForm.querySelector('button[type="submit"]');
+  if (submit.disabled) return;
+  const label = submit.innerHTML;
+  submit.disabled = true;
+  submit.innerHTML = `Signing in ${icon("RefreshCw")}`;
   el.loginError.textContent = "";
   setPasswordVisible(false);
   try {
@@ -4397,9 +4594,13 @@ el.loginForm.addEventListener("submit", async (event) => {
       method: "POST",
       body: JSON.stringify({ password: el.password.value.trim() }),
     });
+    el.password.value = "";
     await loadLibraries();
   } catch (error) {
     el.loginError.textContent = error.message === "invalid_password" ? "Invalid password." : error.message;
+  } finally {
+    submit.innerHTML = label;
+    submit.disabled = false;
   }
 });
 
@@ -4459,8 +4660,41 @@ el.deviceDownloadsConfirmRemove.addEventListener("click", () => {
   });
 });
 
+function clearSearch() {
+  const searching = state.searchAbortController || state.stack[0]?.search;
+  resetSearch();
+  if (searching) {
+    state.stack = [];
+    loadLibrary();
+  }
+  if (el.searchToggle.offsetWidth) el.searchToggle.focus();
+  else el.searchInput.focus();
+}
+
+el.searchToggle.addEventListener("click", () => {
+  if (el.searchToggle.getAttribute("aria-expanded") === "true") {
+    clearSearch();
+  } else {
+    el.searchToggle.setAttribute("aria-expanded", "true");
+    el.searchInput.focus();
+  }
+});
+el.searchInput.addEventListener("input", () => {
+  el.searchClear.hidden = !el.searchInput.value;
+  if (el.searchClear.hidden && (state.searchAbortController || state.stack[0]?.search)) {
+    clearSearch();
+  }
+});
+el.searchInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    clearSearch();
+  }
+});
+el.searchClear.addEventListener("click", clearSearch);
 el.searchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  el.searchInput.blur();
   try {
     await search(el.searchInput.value);
   } catch (error) {
@@ -4532,13 +4766,36 @@ el.sort.addEventListener("change", async () => {
   await loadLibrary();
 });
 
+function closeViewMenu() {
+  el.moreViews.setAttribute("aria-expanded", "false");
+}
+
+el.moreViews.addEventListener("click", () => {
+  const expanded = el.moreViews.getAttribute("aria-expanded") === "true";
+  el.moreViews.setAttribute("aria-expanded", String(!expanded));
+});
+document.addEventListener("click", (event) => {
+  if (!el.moreViews.contains(event.target)) closeViewMenu();
+});
+document.addEventListener("focusin", (event) => {
+  if (event.target !== el.moreViews && !el.otherViews.contains(event.target)) closeViewMenu();
+});
+el.otherViews.parentElement.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && el.moreViews.getAttribute("aria-expanded") === "true") {
+    closeViewMenu();
+    el.moreViews.focus();
+  }
+});
+
 for (const button of el.viewButtons) {
   button.addEventListener("click", async () => {
+    if (el.otherViews.contains(button) && el.moreViews.offsetWidth) el.moreViews.focus({ preventScroll: true });
     state.selectedView = button.dataset.view;
     syncBrowseControls();
     updateSurpriseButton();
     persistBrowsePreferences();
     state.stack = [];
+    window.scrollTo(0, 0);
     resetLibraryPaging();
     await loadLibrary();
   });
@@ -4637,6 +4894,16 @@ el.playerStartOver.addEventListener("click", () => {
 });
 el.playerSkipIntro.addEventListener("click", skipCurrentIntro);
 el.playerClose.addEventListener("click", () => el.playerDialog.close());
+el.playerDialog.addEventListener("click", (event) => {
+  if (!el.playerOptions.contains(event.target)) el.playerOptions.open = false;
+});
+el.playerDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && el.playerOptions.open) {
+    event.preventDefault();
+    el.playerOptions.open = false;
+    el.playerOptions.querySelector("summary").focus();
+  }
+});
 el.playerDialog.addEventListener("close", async () => {
   state.playerPreparationId += 1;
   const hadPlayer = Boolean(state.playerItem);
@@ -4812,6 +5079,7 @@ function wakePlayerFillCursor() {
 }
 
 function setPlayerWindowFill(active) {
+  if (active) el.playerOptions.open = false;
   el.playerDialog.classList.toggle("window-fill", active);
   wakePlayerFillCursor();
 }
