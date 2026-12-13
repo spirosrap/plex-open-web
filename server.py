@@ -42,7 +42,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
-APP_VERSION = "0.26.2"
+APP_VERSION = "0.26.3"
 COOKIE_NAME = "plex_open_session"
 MY_LIST_MAX_ITEMS = 500
 MY_LIST_LOCK = threading.Lock()
@@ -891,26 +891,69 @@ def media_details(media_elem: Optional[ET.Element], part_elem: ET.Element) -> Di
     }
 
 
-def first_part(elem: ET.Element) -> Tuple[Optional[str], Dict[str, Any], List[Dict[str, Any]]]:
-    candidates: List[Tuple[ET.Element, ET.Element, List[Dict[str, Any]]]] = []
-    for media in elem.findall("Media"):
-        part = media.find("Part")
-        if part is not None:
-            candidates.append((media, part, subtitles_for_part(elem.get("ratingKey"), part)))
-    if not candidates:
-        return None, {}, []
+class MediaUnavailable(Exception):
+    """A client followed a cached link after Plex moved the video to Trash."""
 
-    selected_media, selected_part, selected_subtitles = max(
+
+def unavailable_source(node: ET.Element) -> bool:
+    return bool(to_int(node.get("deletedAt"))) or any(
+        (node.get(flag) or "").lower() in {"0", "false"} for flag in ("exists", "accessible")
+    )
+
+
+def available_parts(elem: ET.Element) -> Iterable[Tuple[ET.Element, ET.Element]]:
+    for media in elem.findall("Media"):
+        if unavailable_source(media):
+            continue
+        part = media.find("Part")
+        if part is not None and not unavailable_source(part):
+            yield media, part
+
+
+def unavailable_video(elem: ET.Element) -> bool:
+    # Show and season directories can be marked deleted while still containing live episodes.
+    if elem.tag != "Video":
+        return False
+    if unavailable_source(elem):
+        return True
+    # Lightweight Plex responses can omit Media or Part entirely. Absence isn't a deletion.
+    versions = elem.findall("Media")
+    for media in versions:
+        part = media.find("Part")
+        if not unavailable_source(media) and (part is None or not unavailable_source(part)):
+            return False
+    return bool(versions)
+
+
+def selected_version(elem: ET.Element) -> Optional[Tuple[ET.Element, ET.Element, List[Dict[str, Any]]]]:
+    candidates = [
+        (media, part, subtitles_for_part(elem.get("ratingKey"), part))
+        for media, part in available_parts(elem)
+    ]
+    if not candidates:
+        return None
+
+    return max(
         candidates,
         key=lambda candidate: media_candidate_rank(candidate[0], candidate[2]),
     )
 
+
+def first_part(elem: ET.Element) -> Tuple[Optional[str], Dict[str, Any], List[Dict[str, Any]]]:
+    selected = selected_version(elem)
+    if selected is None:
+        return None, {}, []
+    selected_media, selected_part, selected_subtitles = selected
     return selected_part.get("key"), media_details(selected_media, selected_part), selected_subtitles
 
 
 def media_part_indices(elem: ET.Element, part_key: str) -> Optional[Tuple[int, int]]:
     for media_index, media in enumerate(elem.findall("Media")):
+        if unavailable_source(media):
+            continue
         for part_index, part in enumerate(media.findall("Part")):
+            if unavailable_source(part):
+                continue
             candidate = safe_plex_path(part.get("key") or "", prefix="/library/parts/")
             if candidate == part_key:
                 return media_index, part_index
@@ -2533,27 +2576,27 @@ def metadata_item_element(rating_key: str) -> Optional[ET.Element]:
     )
     for elem in root.iter():
         if elem.tag in {"Video", "Directory", "Track"} and elem.get("ratingKey") == rating_key:
+            if unavailable_video(elem):
+                raise MediaUnavailable()
             return elem
     for elem in root:
         if elem.tag in {"Video", "Directory", "Track"}:
+            if unavailable_video(elem):
+                raise MediaUnavailable()
             return elem
     return None
 
 
 def first_part_file(elem: ET.Element) -> Optional[Path]:
-    for media in elem.findall("Media"):
-        part = media.find("Part")
-        if part is not None and part.get("file"):
-            return Path(part.get("file", ""))
-    return None
+    part = first_part_element(elem)
+    return Path(part.get("file", "")) if part is not None and part.get("file") else None
 
 
 def first_part_element(elem: ET.Element) -> Optional[ET.Element]:
-    for media in elem.findall("Media"):
-        part = media.find("Part")
-        if part is not None:
-            return part
-    return None
+    if len(elem.findall("Media")) <= 1:
+        return next((part for _, part in available_parts(elem)), None)
+    selected = selected_version(elem)
+    return selected[1] if selected else None
 
 
 def normalized_intro_marker(
@@ -4101,9 +4144,8 @@ def resolve_embedded_subtitle(
     if elem is None:
         return None
     requested_aliases = subtitle_codec_aliases(requested_codec)
-    for media in elem.findall("Media"):
-        part = media.find("Part")
-        if part is None or part.get("id") != part_id:
+    for _, part in available_parts(elem):
+        if part.get("id") != part_id:
             continue
         media_path = Path(part.get("file", ""))
         if not media_path.is_absolute() or not media_path.is_file():
@@ -4294,7 +4336,7 @@ def items_from_container(
         if elem.tag not in {"Video", "Directory", "Track"}:
             continue
         rating_key = elem.get("ratingKey")
-        if not rating_key or rating_key in seen:
+        if not rating_key or rating_key in seen or unavailable_video(elem):
             continue
         seen.add(rating_key)
         items.append(
@@ -4530,11 +4572,15 @@ def library_page_for_section(section_key: str, query: Dict[str, List[str]]) -> D
         params["X-Plex-Container-Size"] = limit
     elif view == "recent":
         endpoint = f"/library/sections/{urllib.parse.quote(section_key)}/recentlyAdded"
+        # This bounded feed ignores Plex's trash filter. Page the live entries, not the raw offsets.
+        del params["X-Plex-Container-Start"], params["X-Plex-Container-Size"]
     elif view == "unwatched":
         params["unwatched"] = "1"
     elif view == "collections":
         endpoint = f"/library/sections/{urllib.parse.quote(section_key)}/collections"
         params["sort"] = "titleSort"
+    if endpoint.endswith("/all"):
+        params["trash"] = "0"
     active_genre = genre if view != "collections" else ""
     if active_genre:
         params["genre"] = active_genre
@@ -4549,14 +4595,19 @@ def library_page_for_section(section_key: str, query: Dict[str, List[str]]) -> D
         items = items_from_container(root)
         if view == "continue":
             items = [item for item in items if not item.get("viewCount")]
+        if view in {"recent", "continue"}:
+            total = len(items)
+            items = items[start : start + limit]
+        else:
+            total = to_int(root.get("totalSize"))
         return {
             "library": section_key,
             "view": view,
             "genre": active_genre or None,
             "start": start,
             "limit": limit,
-            "size": len(items) if view == "continue" else to_int(root.get("size")),
-            "totalSize": len(items) if view == "continue" else to_int(root.get("totalSize")),
+            "size": len(items),
+            "totalSize": total,
             "items": items,
         }
 
@@ -4622,6 +4673,11 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.handle_static(method, path)
         except AuthError:
             self.send_json({"error": "authentication_required"}, status=401)
+        except MediaUnavailable:
+            self.send_json(
+                {"error": "media_unavailable", "message": "This video is no longer available in Plex. Refresh the library."},
+                status=410,
+            )
         except urllib.error.HTTPError as exc:
             message = exc.read(4096).decode("utf-8", errors="ignore") if method != "HEAD" else ""
             self.send_json({"error": "plex_http_error", "status": exc.code, "message": message}, status=502)
@@ -4969,6 +5025,7 @@ class AppHandler(BaseHTTPRequestHandler):
         endpoint = f"/library/sections/{urllib.parse.quote(section_key)}/all"
         params: Dict[str, Any] = {
             "includeCollections": "1",
+            "trash": "0",
             "X-Plex-Container-Start": 0,
             "X-Plex-Container-Size": 1,
         }
@@ -5137,7 +5194,7 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "metadata_not_found"}, status=404)
             return
         part = next(
-            (candidate for candidate in elem.findall(".//Part") if candidate.get("id") == part_id),
+            (candidate for _, candidate in available_parts(elem) if candidate.get("id") == part_id),
             None,
         )
         if part is None:
@@ -5586,6 +5643,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 },
             )
             items = items_from_container(root, detailed=True)
+            if not items and any(unavailable_video(elem) for elem in root):
+                raise MediaUnavailable()
             for item in items:
                 prepare_intro_analysis(item)
             return {"item": items[0] if items else None}

@@ -381,7 +381,7 @@ class PerformancePathTests(unittest.TestCase):
             handler.api_bootstrap("GET", {})
 
         self.assertEqual(200, responses[0][0])
-        self.assertEqual("0.26.2", responses[0][1]["version"])
+        self.assertEqual("0.26.3", responses[0][1]["version"])
         self.assertTrue(responses[0][1]["authenticated"])
         self.assertEqual(["101"], responses[0][1]["ratingKeys"])
         self.assertEqual(["202"], responses[0][1]["queueRatingKeys"])
@@ -397,7 +397,7 @@ class PerformancePathTests(unittest.TestCase):
 
         self.assertEqual(200, responses[0][0])
         self.assertFalse(responses[0][1]["authenticated"])
-        self.assertEqual("0.26.2", responses[0][1]["version"])
+        self.assertEqual("0.26.3", responses[0][1]["version"])
         self.assertEqual([], plex.xml_calls)
 
     def test_metadata_batch_fetches_multiple_detailed_items_in_one_plex_call(self):
@@ -1215,6 +1215,100 @@ class MediaMatchTests(unittest.TestCase):
         self.assertEqual("tv.plex.agents.series", params["agent"])
 
 
+class MediaAvailabilityTests(unittest.TestCase):
+    def setUp(self):
+        server.API_CACHE.clear()
+        self.root = ET.fromstring(
+            '<MediaContainer size="5" totalSize="5">'
+            '<Video ratingKey="1" type="movie" title="Removed" deletedAt="1712340000">'
+            '<Media deletedAt="1712340000"><Part id="51" key="/library/parts/51/old.mkv">'
+            '<Stream id="88" index="2" streamType="3" codec="srt" default="1" />'
+            '</Part></Media></Video>'
+            '<Video ratingKey="2" type="movie" title="First" />'
+            '<Video ratingKey="3" type="episode" title="Gone">'
+            '<Media deletedAt="1712340000"><Part id="52" /></Media>'
+            '<Media><Part id="53" exists="0" /></Media></Video>'
+            '<Video ratingKey="4" type="movie" title="Second" deletedAt="0" />'
+            '<Video ratingKey="5" type="episode" title="Third" />'
+            '</MediaContainer>'
+        )
+
+    def test_recent_pages_are_sliced_after_removing_stale_videos(self):
+        with mock.patch.object(server.PLEX, "xml", return_value=self.root) as xml:
+            first = server.library_page_for_section("7", {"view": ["recent"], "limit": ["2"]})
+            last = server.library_page_for_section("7", {"view": ["recent"], "limit": ["2"], "start": ["2"]})
+        self.assertEqual(["2", "4"], [item["ratingKey"] for item in first["items"]])
+        self.assertEqual(["5"], [item["ratingKey"] for item in last["items"]])
+        self.assertEqual((3, 2), (first["totalSize"], first["size"]))
+        self.assertEqual((3, 1), (last["totalSize"], last["size"]))
+        self.assertNotIn("X-Plex-Container-Start", xml.call_args.kwargs["params"])
+
+    def test_search_batch_and_continue_skip_deleted_items_without_erasing_membership(self):
+        handler, responses = handler_with_payload({})
+        with mock.patch.object(server.PLEX, "xml", return_value=self.root), mock.patch.object(
+            server, "play_queue_keys", return_value=["1", "2", "3"]
+        ), mock.patch.object(server, "my_list_keys", return_value=[]):
+            handler.api_search({"query": ["movie"]})
+            handler.api_metadata_batch({"ratingKeys": ["1,2,3,4,5"]})
+            handler.api_library("/api/library/7", {"view": ["continue"]})
+            keys, queue = server.play_queue_items()
+        self.assertEqual(["1", "2", "3"], keys)
+        self.assertEqual(["2"], [item["ratingKey"] for item in queue])
+        for status, body in responses:
+            self.assertEqual(200, status)
+            self.assertEqual(["2", "4", "5"], [item["ratingKey"] for item in body["items"]])
+
+    def test_stale_links_report_missing_video_before_subtitle_or_transcoder_work(self):
+        root = ET.Element("MediaContainer")
+        root.append(self.root[0])
+        handler, responses = handler_with_payload({})
+        handler.require_auth = lambda: None
+        with mock.patch.object(server.PLEX, "xml", return_value=root), mock.patch.object(
+            server, "extract_embedded_subtitle"
+        ) as extract, mock.patch.object(server, "ensure_plex_hls_session") as start:
+            for path in [
+                "/api/metadata/1",
+                "/api/embedded-subtitle?ratingKey=1&partId=51&streamId=88&streamIndex=2&codec=srt",
+                "/api/stream-compatible?format=hls&ratingKey=1&partKey=/library/parts/51/old.mkv",
+            ]:
+                handler.path = path
+                handler.route("GET")
+        self.assertEqual(3, len(responses))
+        for status, payload in responses:
+            self.assertEqual(410, status)
+            self.assertEqual("media_unavailable", payload.get("error"))
+            self.assertIn("video", payload["message"])
+        start.assert_not_called()
+        extract.assert_not_called()
+
+    def test_deleted_version_cannot_win_because_it_has_preferred_subtitles(self):
+        entry = self.root[0]
+        del entry.attrib["deletedAt"]
+        current = ET.fromstring(
+            '<Media container="mkv"><Part id="54" file="/movies/available.mkv" key="/library/parts/54/live.mkv">'
+            '<Stream id="89" index="2" streamType="3" codec="srt" languageCode="ell" />'
+            '</Part></Media>'
+        )
+        entry.append(current)
+        with mock.patch.object(server, "local_subtitles_for_part", return_value=[]):
+            self.assertFalse(server.unavailable_video(entry))
+            key, _, tracks = server.first_part(entry)
+            self.assertEqual("/library/parts/54/live.mkv", key)
+            self.assertEqual(["89"], [track["streamId"] for track in tracks])
+            self.assertEqual("54", server.first_part_element(entry).get("id"))
+            self.assertEqual((1, 0), server.media_part_indices(entry, key))
+            self.assertIsNone(server.media_part_indices(entry, "/library/parts/51/old.mkv"))
+
+    def test_lightweight_and_partially_available_series_metadata_is_preserved(self):
+        root = ET.fromstring(
+            '<MediaContainer><Directory type="show" ratingKey="9" deletedAt="1720000000" />'
+            '<Video type="episode" ratingKey="10"><Media /></Video>'
+            '<Video type="episode" ratingKey="11"><Media><Part accessible="0" /></Media></Video>'
+            '</MediaContainer>'
+        )
+        self.assertEqual(["9", "10"], [item["ratingKey"] for item in server.items_from_container(root)])
+
+
 class LibraryViewTests(unittest.TestCase):
     def test_library_genres_are_returned_in_title_order(self):
         plex = FakePlex()
@@ -1242,6 +1336,7 @@ class LibraryViewTests(unittest.TestCase):
         self.assertEqual("11", responses[0][1]["genre"])
         path, params = plex.xml_calls[0]
         self.assertEqual("/library/sections/7/all", path)
+        self.assertEqual("0", params["trash"])
         self.assertEqual("11", params["genre"])
         self.assertEqual("titleSort", params["sort"])
         self.assertNotIn("includeGuids", params)
@@ -1357,6 +1452,7 @@ class LibraryViewTests(unittest.TestCase):
         self.assertEqual("11", responses[0][1]["genre"])
         self.assertTrue(responses[0][1]["unwatched"])
         for _, params in plex.xml_calls[1:]:
+            self.assertEqual("0", params["trash"])
             self.assertEqual("11", params["genre"])
             self.assertEqual("1", params["unwatched"])
 

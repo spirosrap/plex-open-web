@@ -45,6 +45,13 @@ This is meant to avoid Plex cloud remote-access/client limits by using your own 
 
 Release notes cover user-facing changes and intentionally omit deployment-specific and private details.
 
+### 0.26.3
+
+**Fixed**
+
+- Exclude videos marked unavailable by Plex from the library, Recently Added, search and playback lists. Opening an outdated link now reports that the video is unavailable instead of starting a failed subtitle or playback request.
+- Ignore deleted versions when selecting a video and its subtitles. A working version remains playable even when a removed copy had the preferred subtitle.
+
 ### 0.26.2
 
 **Fixed**
