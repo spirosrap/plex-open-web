@@ -45,6 +45,12 @@ This is meant to avoid Plex cloud remote-access/client limits by using your own 
 
 Release notes cover user-facing changes and intentionally omit deployment-specific and private details.
 
+### 0.26.4
+
+**Fixed**
+
+- Fix Match now follows the video into the surviving library entry when Plex merges duplicate movies. Retired entries no longer trigger a gateway error when opened from an outdated link.
+
 ### 0.26.3
 
 **Fixed**

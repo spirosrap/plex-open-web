@@ -42,7 +42,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
-APP_VERSION = "0.26.3"
+APP_VERSION = "0.26.4"
 COOKIE_NAME = "plex_open_session"
 MY_LIST_MAX_ITEMS = 500
 MY_LIST_LOCK = threading.Lock()
@@ -1998,6 +1998,48 @@ def fetch_plex_hls_playlist(
 def metadata_item_for_rating_key(rating_key: str) -> Optional[Dict[str, Any]]:
     elem = metadata_item_element(rating_key)
     return item_from_xml(elem) if elem is not None else None
+
+
+def match_metadata(rating_key: str) -> Optional[ET.Element]:
+    try:
+        return metadata_item_element(rating_key)
+    except MediaUnavailable:
+        return None
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (404, 410):
+            raise
+        exc.close()
+        return None
+
+
+def merged_movie(original: Dict[str, Any], guid: str) -> Optional[ET.Element]:
+    # Plex may retire the source key when Fix Match merges two movies.
+    # Match the actual file, not just the GUID shared by different editions.
+    section = str(original.get("librarySectionID") or "")
+    part_id = (original.get("media") or {}).get("partId")
+    if original.get("type") != "movie" or not section.isdigit() or not part_id:
+        return None
+
+    def contains_part(elem: ET.Element) -> bool:
+        return (
+            elem.get("guid") == guid
+            and elem.get("type") == "movie"
+            and not unavailable_video(elem)
+            and any(part.get("id") == part_id for _, part in available_parts(elem))
+        )
+
+    root = PLEX.xml(f"/library/sections/{section}/all", params={"type": 1, "guid": guid})
+    for candidate in root.findall("Video"):
+        key = candidate.get("ratingKey", "")
+        if not key.isdigit() or not contains_part(candidate):
+            continue
+        detail = match_metadata(key)
+        if (
+            detail is not None and detail.get("ratingKey") == key
+            and detail.get("librarySectionID") == section and contains_part(detail)
+        ):
+            return detail
+    return None
 
 
 def normalize_match_language(value: Any) -> Optional[str]:
@@ -4679,6 +4721,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 status=410,
             )
         except urllib.error.HTTPError as exc:
+            if path.startswith("/api/metadata/") and exc.code in (404, 410):
+                exc.close()
+                self.send_json(
+                    {"error": "media_unavailable", "message": "This Plex entry changed or was removed. Refresh the library."},
+                    status=410,
+                )
+                return
             message = exc.read(4096).decode("utf-8", errors="ignore") if method != "HEAD" else ""
             self.send_json({"error": "plex_http_error", "status": exc.code, "message": message}, status=502)
         except (BrokenPipeError, ConnectionResetError):
@@ -5740,10 +5789,14 @@ class AppHandler(BaseHTTPRequestHandler):
                 status=400,
             )
             return
-        item = metadata_item_for_rating_key(rating_key)
-        if item is None:
-            self.send_json({"error": "not_found", "message": "Plex item was not found."}, status=404)
+        element = match_metadata(rating_key)
+        if element is None:
+            self.send_json(
+                {"error": "not_found", "message": "This Plex entry changed or was removed. Reopen it from the library."},
+                status=404,
+            )
             return
+        item = item_from_xml(element)
         if item.get("type") not in {"movie", "show"}:
             self.send_json(
                 {
@@ -5814,21 +5867,30 @@ class AppHandler(BaseHTTPRequestHandler):
         response.close()
         API_CACHE.clear()
 
-        refreshed: Optional[Dict[str, Any]] = None
         deadline = time.monotonic() + (3.0 if item.get("guid") != guid else 0.0)
         while True:
-            refreshed = metadata_item_for_rating_key(rating_key)
-            if refreshed is None or refreshed.get("guid") == guid or time.monotonic() >= deadline:
+            current = match_metadata(rating_key)
+            if current is None:
+                current = merged_movie(item, guid)
+            if (current is not None and current.get("guid") == guid) or time.monotonic() >= deadline:
                 break
             time.sleep(0.25)
-        pending = refreshed is None or refreshed.get("guid") != guid
+        if current is None:
+            self.send_json(
+                {"error": "match_unresolved", "message": "Plex accepted the match. Refresh the library to find the updated entry."},
+                status=409,
+            )
+            return
+        refreshed = item_from_xml(current)
+        if refreshed.get("ratingKey") != rating_key:
+            API_CACHE.clear()
         self.send_json(
             {
                 "ok": True,
-                "ratingKey": rating_key,
+                "ratingKey": refreshed["ratingKey"],
                 "guid": guid,
-                "pending": pending,
-                "item": refreshed or item,
+                "pending": refreshed.get("guid") != guid,
+                "item": refreshed,
             }
         )
 

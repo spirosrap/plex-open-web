@@ -244,7 +244,7 @@ class FakeMatchPlex(FakePlex):
                 f'<Video ratingKey="701" librarySectionID="7" type="movie" guid="{self.current_guid}" '
                 f'title="{self.current_title}" year="{self.current_year}" thumb="{self.current_thumb}" '
                 f'summary="{self.current_summary}" updatedAt="{self.current_updated_at}">'
-                '<Media videoCodec="h264" audioCodec="aac"><Part key="/library/parts/701/file.mp4" /></Media>'
+                '<Media videoCodec="h264" audioCodec="aac"><Part id="51" key="/library/parts/701/file.mp4" /></Media>'
                 '</Video></MediaContainer>'
             )
         if path == "/library/metadata/702":
@@ -381,7 +381,7 @@ class PerformancePathTests(unittest.TestCase):
             handler.api_bootstrap("GET", {})
 
         self.assertEqual(200, responses[0][0])
-        self.assertEqual("0.26.3", responses[0][1]["version"])
+        self.assertEqual("0.26.4", responses[0][1]["version"])
         self.assertTrue(responses[0][1]["authenticated"])
         self.assertEqual(["101"], responses[0][1]["ratingKeys"])
         self.assertEqual(["202"], responses[0][1]["queueRatingKeys"])
@@ -397,7 +397,7 @@ class PerformancePathTests(unittest.TestCase):
 
         self.assertEqual(200, responses[0][0])
         self.assertFalse(responses[0][1]["authenticated"])
-        self.assertEqual("0.26.3", responses[0][1]["version"])
+        self.assertEqual("0.26.4", responses[0][1]["version"])
         self.assertEqual([], plex.xml_calls)
 
     def test_metadata_batch_fetches_multiple_detailed_items_in_one_plex_call(self):
@@ -1107,6 +1107,73 @@ class MediaMatchTests(unittest.TestCase):
         self.assertEqual("Correct Movie", params["name"])
         self.assertEqual(2024, params["year"])
         self.assertEqual("PUT", kwargs["method"])
+
+    def test_match_follows_retired_key_to_same_part_in_surviving_movie(self):
+        plex = FakeMatchPlex()
+        guid = "plex://movie/correct456"
+        original = plex.xml("/library/metadata/701")
+        retired = urllib.error.HTTPError("", 404, "Gone", {}, io.BytesIO())
+        candidates = ET.fromstring(
+            '<MediaContainer>'
+            f'<Video ratingKey="709" guid="{guid}" type="movie"><Media><Part id="99" /></Media></Video>'
+            f'<Video ratingKey="710" guid="{guid}" type="movie">'
+            '<Media><Part id="55" /></Media><Media><Part id="51" /></Media></Video>'
+            '</MediaContainer>'
+        )
+        merged = ET.fromstring(
+            f'<MediaContainer><Video ratingKey="710" guid="{guid}" type="movie" librarySectionID="7" '
+            'title="Correct Movie"><Media><Part id="51" key="/library/parts/51/file.mp4" /></Media>'
+            '</Video></MediaContainer>'
+        )
+        handler, responses = handler_with_payload({"ratingKey": "701", "guid": guid, "name": "Correct Movie"})
+        with mock.patch.object(server, "PLEX", plex), mock.patch.object(
+            plex, "xml", side_effect=[original, retired, candidates, merged]
+        ) as xml:
+            handler.api_media_match("POST", {})
+        self.assertEqual(mock.call("/library/sections/7/all", params={"type": 1, "guid": guid}), xml.call_args_list[2])
+        self.assertEqual("/library/metadata/710", xml.call_args.args[0])
+        status, body = responses[0]
+        self.assertEqual(200, status)
+        self.assertFalse(body["pending"])
+        self.assertEqual("710", body["ratingKey"])
+        self.assertEqual("710", body["item"]["ratingKey"])
+        self.assertEqual("51", body["item"]["media"]["partId"])
+        self.assertEqual(1, len(plex.open_calls))
+
+    def test_match_does_not_redirect_to_another_edition_or_trashed_part(self):
+        plex = FakeMatchPlex()
+        original = plex.xml("/library/metadata/701")
+        retired = urllib.error.HTTPError("", 404, "Gone", {}, io.BytesIO())
+        candidates = ET.fromstring(
+            '<MediaContainer><Video ratingKey="710" guid="plex://movie/correct456" type="movie">'
+            '<Media><Part id="99" /></Media><Media deletedAt="1712340000"><Part id="51" /></Media>'
+            '</Video></MediaContainer>'
+        )
+        handler, responses = handler_with_payload(
+            {"ratingKey": "701", "guid": "plex://movie/correct456", "name": "Correct Movie"}
+        )
+        with mock.patch.object(server, "PLEX", plex), mock.patch.object(
+            plex, "xml", side_effect=[original, retired, candidates]
+        ), mock.patch.object(server.time, "monotonic", side_effect=[0, 4]):
+            handler.api_media_match("POST", {})
+        self.assertEqual(409, responses[0][0])
+        self.assertEqual("match_unresolved", responses[0][1]["error"])
+        self.assertNotIn("item", responses[0][1])
+
+    def test_retired_entry_and_upstream_failure_are_distinct(self):
+        handler, responses = handler_with_payload({"ratingKey": "701"})
+        handler.require_auth = lambda: None
+        for path, error, expected in [
+            ("/api/metadata/701", 404, 410),
+            ("/api/media-match", 404, 404),
+            ("/api/media-match", 503, 502),
+        ]:
+            handler.path = path
+            with mock.patch.object(
+                server.PLEX, "xml", side_effect=urllib.error.HTTPError("", error, "Failure", {}, io.BytesIO())
+            ):
+                handler.route("POST" if path == "/api/media-match" else "GET")
+            self.assertEqual(expected, responses[-1][0])
 
     def test_apply_rejects_a_match_for_the_wrong_media_type(self):
         plex = FakeMatchPlex()

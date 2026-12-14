@@ -1492,6 +1492,7 @@ async function applyMediaMatch(candidate) {
   state.matchApplyingGuid = candidate.guid;
   renderMatchResults();
   setMatchStatus("Applying Plex match...");
+  const originalKey = String(item.ratingKey);
   let failure = "";
   try {
     const result = await api("/api/media-match", {
@@ -1504,10 +1505,11 @@ async function applyMediaMatch(candidate) {
       }),
     });
     let refreshed = result.item;
+    const matchedKey = String(refreshed?.ratingKey || result.ratingKey || originalKey);
     await sleep(700);
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const data = await api(
-        `/api/metadata/${encodeURIComponent(item.ratingKey)}?refresh=1&match=${Date.now()}`,
+        `/api/metadata/${encodeURIComponent(matchedKey)}?refresh=1&match=${Date.now()}`,
       );
       if (data.item) refreshed = data.item;
       if (refreshed?.guid === candidate.guid) break;
@@ -1516,11 +1518,28 @@ async function applyMediaMatch(candidate) {
     if (refreshed) {
       Object.assign(item, refreshed, { _hydrated: true, _metadataFailedAt: 0 });
     }
-    state.metadataRequests.delete(String(item.ratingKey));
+    state.metadataRequests.delete(originalKey);
+    state.metadataRequests.delete(matchedKey);
+    // Both cards may already be visible when Plex combines two versions.
+    const reconcile = (items) => {
+      let found = false;
+      return items.flatMap((entry) => {
+        const key = String(entry.ratingKey);
+        if (key !== originalKey && key !== matchedKey) return [entry];
+        if (found) return [];
+        found = true;
+        return [item];
+      });
+    };
     for (const entry of state.stack) {
       if (entry.item?.ratingKey === item.ratingKey) entry.title = item.title;
+      if (matchedKey !== originalKey && entry.items) entry.items = reconcile(entry.items);
     }
-    renderItems([...state.currentItems]);
+    const next = matchedKey === originalKey ? [...state.currentItems] : reconcile(state.currentItems);
+    if (!state.stack.length && matchedKey !== originalKey) {
+      state.libraryTotal = Math.max(next.length, state.libraryTotal - 1);
+    }
+    renderItems(next);
     if (el.detailsDialog.open) openDetails(item);
     el.matchDialog.close();
     setStatus(
