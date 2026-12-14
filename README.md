@@ -871,6 +871,34 @@ chmod +x scripts/install-systemd.sh
 
 The app listens on `APP_PORT`, default `5055`.
 
+### Optional Apple TV subtitle fallback (Linux)
+
+For the owner's local Plex for Apple TV sessions, `subtitle_fallback.py` follows
+new Plex Media Server debug log entries. It correlates a signed-in OpenSubtitles
+selection with a failed provider fetch (5xx or connection failure code 0) and
+a zero-byte result. It downloads the selected file ID directly, checks the SRT,
+and saves it beside the playing movie or episode without replacing existing files.
+It checks that Plex serves the same bytes and requests a folder scan if needed.
+The native client can still show its original error. Reopen Subtitles or resume
+playback to select the local track. This does not change player preferences.
+
+The optional service uses the same `.env` and OpenSubtitles quota. It requires
+readable Plex debug logs, a working local Plex token, GNU tail and mv, and write
+access to the library. It skips old events on startup, throttles repeated attempts
+for 90 seconds and allows ten download attempts per hour per running process.
+The template expects `/home/USER/plex-open-web` and media under `/media/USER`.
+Review those paths before installing as the non-root app user:
+
+```bash
+sudo install -m 0644 scripts/plex-subtitle-fallback@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now "plex-subtitle-fallback@$USER.service"
+journalctl -u "plex-subtitle-fallback@$USER.service" -n 20
+```
+
+To turn it off: `sudo systemctl disable --now "plex-subtitle-fallback@$USER.service"`.
+The helper does not modify Plex, restart playback, or store raw request logs.
+
 ## Tailscale remote access
 
 If the app runs on a machine in your tailnet, Tailscale Serve can expose it as an HTTPS tailnet-only URL:
